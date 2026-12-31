@@ -1,16 +1,15 @@
 const express = require('express');
 const router = express.Router();
-const { saveApiKey, resetJob, getTopCandidates } = require('../controllers/userController');
+const { resetJob, getTopCandidates } = require('../controllers/userController');
 
 const auth = require('../middleware/auth'); 
 
-// Setup Key
-router.post('/setup-key', auth, saveApiKey);
+router.use(auth, auth.requireRole('recruiter'));
 
 // Reset Job
-router.delete('/reset-job', auth, resetJob);
+router.delete('/reset-job', resetJob);
 
 // Leaderboard
-router.get('/top-candidates', auth, getTopCandidates);
+router.get('/top-candidates', getTopCandidates);
 
 module.exports = router;

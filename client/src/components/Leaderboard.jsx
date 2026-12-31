@@ -4,21 +4,21 @@ import { userAPI } from '../services/api';
 import { useNavigate } from 'react-router-dom';
 import GlowCard from './ui/GlowCard'; 
 
-const Leaderboard = () => {
+const Leaderboard = ({ jobId }) => {
   const [candidates, setCandidates] = useState([]);
   const navigate = useNavigate();
 
   useEffect(() => {
     const fetchTop = async () => {
       try {
-        const data = await userAPI.getTopCandidates();
+        const data = await userAPI.getTopCandidates(jobId);
         setCandidates(data);
       } catch (err) {
         console.error("Failed to load leaderboard");
       }
     };
     fetchTop();
-  }, []);
+  }, [jobId]);
 
   if (candidates.length === 0) return null;
 

@@ -1,0 +1,10 @@
+{
+  "name": "onboard",
+  "private": true,
+  "scripts": {
+    "setup": "npm ci --prefix server && npm ci --prefix client && node server/config/initEnv.js",
+    "build": "npm run build --prefix client",
+    "start": "npm run build && node server/app.js",
+    "test": "npm test --prefix server"
+  }
+}

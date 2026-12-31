@@ -21,3 +21,23 @@
     @apply bg-white rounded-xl shadow-sm border border-slate-200 p-6 transition-all duration-200 hover:shadow-md;
   }
 }
+
+@layer components {
+  .workspace { @apply max-w-6xl mx-auto px-4 sm:px-8 py-8 md:py-12; }
+  .field { @apply block text-sm font-semibold text-slate-700; }
+  .field input, .field textarea, .field select, .search-field {
+    @apply mt-2 w-full block text-base sm:text-sm font-normal text-slate-900 bg-white rounded-lg border border-slate-300 py-3 px-3 outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent;
+  }
+  .panel { @apply bg-white rounded-2xl border border-slate-200 shadow-sm; }
+  .notice { @apply rounded-lg bg-red-50 text-red-800 text-sm p-3; }
+  .tag { @apply rounded-md bg-slate-100 text-slate-700 text-xs font-medium px-2.5 py-1.5 break-words max-w-full; }
+  .pill { @apply inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold; }
+  .quiet { @apply text-sm text-slate-500 leading-relaxed; }
+  .action { @apply inline-flex gap-2 items-center justify-center text-sm font-semibold; }
+}
+
+button:disabled { opacity: .55; cursor: not-allowed; }
+dialog::backdrop { background: rgb(15 23 42 / .5); backdrop-filter: blur(4px); }
+dialog[open] { margin: auto; max-height: 90dvh; }
+body:has(dialog[open]) { overflow: hidden; }
+.workspace, dialog { overflow-wrap: anywhere; }

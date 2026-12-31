@@ -1,8 +1,58 @@
 # OnBoard
 
-OnBoard is an AI-powered Applicant Tracking and Resume Screening platform that evaluates candidate resumes against job requirements using LLM-based resume parsing, semantic skill matching, and explainable candidate scoring.
+OnBoard is a job portal and applicant tracking system. Recruiters post jobs and review candidates. Job seekers keep a private resume library, compare different versions against a posting, apply once per job and follow their application status.
 
-Instead of relying only on keyword matching, OnBoard analyzes candidate skills, experience, education, and supporting resume evidence to generate a job-specific candidate score.
+## Run locally
+
+Use Node.js 22 with MongoDB Atlas or a local MongoDB service. Run `npm run setup` once from the project root to install dependencies and create `server/.env`. Setup preserves existing settings.
+
+### Connect to MongoDB Atlas
+
+1. Sign in to [Atlas](https://cloud.mongodb.com/) and select a cluster or [create a free cluster](https://www.mongodb.com/docs/atlas/tutorial/deploy-free-tier-cluster/).
+2. Under **Connect**, add your current public IP address and create a database user with `readWrite` access to `onboard`. A deployed backend also needs its outgoing IP address on the Atlas access list.
+3. Choose **Drivers** and **Node.js**. Copy the [Atlas URI](https://www.mongodb.com/docs/atlas/driver-connection/) into the `MONGO_URI` line of the ignored `server/.env` file. Use your actual database credentials and cluster hostname. Add `onboard` after the slash and before the question mark. Preserve the options Atlas supplied. [Percent-encode reserved characters](https://www.mongodb.com/docs/manual/reference/connection-string-formats/) in the credentials.
+
+```dotenv
+MONGO_URI=mongodb+srv://DB_USER:DB_PASSWORD@CLUSTER_HOST/onboard?retryWrites=true&w=majority
+```
+
+4. Restart OnBoard and look for `MongoDB Connected`. To inspect the data, open [Compass](https://www.mongodb.com/docs/atlas/compass-connection/), select **Add New Connection**, and paste only the URI, without the `MONGO_URI=` prefix. Click **Connect**. Register a test account, refresh Compass, and expand **onboard**.
+
+Changing the URI directs new records, including resume PDFs, to Atlas. Existing local data stays on your machine unless migrated separately. Keep the URI private.
+
+### Start the website
+
+```bash
+npm start
+```
+
+Open [OnBoard](http://localhost:5000) and choose **Sign up**. Select either **Recruiter** or **Job seeker**. Existing accounts keep recruiter access. Existing job configurations stay private until the owner publishes them.
+
+### Try both roles
+
+1. Sign in as a recruiter. Choose **Post a job** and enter the title, company, location, salary and description. Upload optional benchmark PDFs or skip to the criteria builder. Enter skills separated by commas and select **Publish job**.
+2. In a private window, create a separate job seeker account. In **My resumes**, upload different PDF versions. You can rename, download or remove them.
+3. Under **Find jobs**, search by title, company, location or skill. Select **Apply now** to compare resumes. The suggested resume has the fewest missing must-have skills, with higher match scores breaking ties. Confirm your name and email before submitting.
+4. In the recruiter window, go to **My jobs** and open **View applicants**. Select a candidate to download the submitted PDF or change their hiring stage. The dashboard also supports manual imports through **Add candidate**.
+5. Open **Applications** in the job seeker window. Use **Refresh** to see a later status change. Closing a posting stops new applications and retains prior submissions.
+
+Use separate browser profiles or a private window to test two roles at once. Tabs in a single browser profile share a login.
+
+### Optional local database
+
+To inspect the local database on Windows, start the MongoDB service with `Start-Service -Name MongoDB` in an administrator PowerShell window. In Compass, click **Add New Connection**, paste `mongodb://127.0.0.1:27017/onboard`, and click **Connect**. Expand **onboard** to view the collections. If this is a new installation, register an account in OnBoard and refresh Compass.
+
+### Parsing options
+
+* **Local mode** is the default when no key is configured. It recognizes common resume headings, explicit experience statements and skills lists in text PDFs. Its results depend on the layout. Check the extracted profile against the original before using a score.
+* **Gemini** is optional. To enable it for everyone, set `GEMINI_API_KEY` in `server/.env` and restart the server. This sends resume text or scanned PDFs and skill tags to Google for processing. Embedding failures fall back to exact matching. Existing local profiles are not automatically sent to Google.
+* Upload PDFs up to 10 MB each and select up to 12 benchmark files per request. MongoDB stores library PDFs, submitted PDF copies, manual imports and extracted profile data. Benchmark PDFs are processed in memory. Deleting a library entry leaves any submitted copies intact.
+
+### Development and tests
+
+Run `npm start --prefix server` and `npm run dev --prefix client` in separate terminals for live editing. Vite proxies `/api` from port 3000 to port 5000. For a separate API host, set `VITE_API_URL` in `client/.env` before building.
+
+Run `npm test` from the root. The API tests create and remove temporary databases on the local MongoDB service at port 27017. The tests simulate Gemini responses without making external API calls.
 
 ---
 
@@ -35,7 +85,11 @@ Skills     → 40%
 Education  → 20%
 ```
 
-These weights can be customized for each job.
+Recruiters can set weights in the criteria builder or select **Tune Scoring Model** on the job's applicant dashboard. Use **Add component** for a named criterion such as Certifications or Project experience. Enter up to 30 comma-separated phrases per component. The displayed percentage is the component's weight divided by the sum of all weights. For example, adding a weight of 25 to the defaults gives the new component 20% of the total.
+
+Each unique phrase counts equally within its component. Matching ignores case and extra spaces, including line breaks. It uses the resume text or a transcription of the scan. If the resume mentions PMP and the phrases are PMP and CISSP, the component earns 50%. Check the original PDF for context and verify any credentials separately.
+
+The system uses the same component scores and weights for resume recommendations and submitted applications. Job seekers see match percentages and a recommended resume. The detailed skill and phrase breakdown stays in the recruiter's view.
 
 Candidates missing a required Must-have skill can be automatically disqualified regardless of their overall score.
 
@@ -91,41 +145,9 @@ The chart is generated by the backend and returned to the frontend.
 
 ---
 
-### Adaptive Skill Weight Tuning
+### Configuration history
 
-HR feedback can be used to adjust skill weights over time.
-
-When a recruiter rates a candidate from 1–10, the system updates the weights of relevant skills using an online learning-style update.
-
-The learning rate decreases over time so that the weights become more stable as more feedback is collected.
-
-Must-have skills maintain a minimum weight so that they cannot be completely removed through tuning.
-
----
-
-### Configuration Version History
-
-Changes to job skill weights are stored in version history.
-
-If a tuning update produces an undesirable configuration, the previous configuration can be restored using rollback functionality.
-
----
-
-### Multi-Reviewer Ratings
-
-Multiple HR reviewers can rate the same candidate.
-
-The final HR rating is calculated from the ratings submitted by the reviewers rather than relying on a single reviewer's evaluation.
-
-Example:
-
-```text
-Reviewer 1 → 8/10
-Reviewer 2 → 9/10
-Reviewer 3 → 7/10
-
-Average → 8/10
-```
+Saving new scoring criteria recalculates existing scores for that job. **Undo scoring change** restores the previous weights, custom components and criteria. Hiring stages stay unchanged.
 
 ---
 
@@ -150,39 +172,15 @@ Such resumes are flagged for recruiter review.
 
 ---
 
-### Secure Gemini API Key Storage
+### Shared Gemini configuration
 
-Users can provide their own Gemini API key.
-
-The API key is encrypted using AES-256 before being stored.
-
-The key is decrypted only on the backend when it is required for an AI request.
+The server reads one optional `GEMINI_API_KEY` for both account types. Upload screens tell users whether Google will process their files. Keep the key in the server environment and out of the browser and version control.
 
 ---
 
-### Recruitment Pipeline
+### Recruitment pipeline
 
-Candidates can be moved through different recruitment stages:
-
-```text
-New
- ↓
-Screening
- ↓
-Interview
- ↓
-Offer
-```
-
-Candidates can also be moved to:
-
-```text
-Rejected
-```
-
-Recruiters can update the candidate's pipeline stage directly from the dashboard.
-
----
+Recruiters can select New, Screening, Shortlisted, Interview, Offer, Selected or Rejected. Job seekers see New as Applied. A score never changes the hiring stage automatically.
 
 ### Candidate Leaderboard
 
@@ -192,11 +190,9 @@ This allows recruiters to quickly identify candidates with the strongest match s
 
 ---
 
-### Reset Functionality
+### Job isolation
 
-Users can reset their current recruitment workspace.
-
-The reset operation removes the candidates and job configurations associated with the current user.
+Each posting has its own candidates, leaderboard and scoring history. The recruiter can close and reopen a published job. Deletion is limited to private configurations and manual imports. Older unassigned imports are linked to the recruiter's latest existing configuration.
 
 ---
 
@@ -336,12 +332,11 @@ PDF Text Extraction
 ## AI
 
 * Google Gemini
-* Gemini 2.5 Flash
-* Gemini `text-embedding-004`
+* Gemini parsing and embedding models configurable through server environment variables
 * Semantic embeddings
 * Cosine similarity
 * Weighted scoring
-* Online skill-weight tuning
+* Custom weighted criteria
 
 ---
 
@@ -389,13 +384,32 @@ Authorization: Bearer <token>
 | POST   | `/api/auth/login`    | Login            |
 | GET    | `/api/auth/me`       | Get current user |
 
+## Portal
+
+Registration accepts a `role` of `recruiter` or `seeker`. The server checks role and ownership on protected routes. A job configuration with `publish: true` requires `jobTitle`, `company`, `location`, `salary` and `description`.
+
+| Method | Endpoint | Access and purpose |
+| --- | --- | --- |
+| GET | `/api/portal/jobs` | Recruiter's own jobs or open listings for a seeker |
+| PATCH | `/api/portal/jobs/:id` | Owner edits, publishes, closes or reopens a job |
+| GET, POST | `/api/portal/resumes` | Seeker lists or uploads a PDF in multipart field `resume` |
+| PATCH, DELETE | `/api/portal/resumes/:id` | Seeker renames or removes their resume |
+| GET | `/api/portal/resumes/:id/pdf` | Seeker downloads their private file |
+| GET | `/api/portal/jobs/:id/matches` | Seeker compares their own resumes |
+| POST | `/api/portal/jobs/:id/apply` | Seeker submits `resumeId`, `name` and `email` |
+| GET | `/api/portal/applications` | Seeker tracks their applications |
+| GET | `/api/portal/candidates/:id/pdf` | Recruiter downloads the submitted or imported PDF |
+
+An application is a candidate record with a job ID, applicant ID and a copy of the selected resume. A unique database index on the job and applicant prevents concurrent duplicate submissions. Candidate records without an applicant ID represent manual imports.
+
+Pass `?jobId=...` when reading or changing an active configuration, rolling back, listing or uploading candidates, loading the leaderboard or resetting a private job. When omitted, the API uses the most recent job for compatibility.
+
 ## User
 
 | Method | Endpoint                   | Description                   |
 | ------ | -------------------------- | ----------------------------- |
-| POST   | `/api/user/setup-key`      | Save encrypted Gemini API key |
 | GET    | `/api/user/top-candidates` | Get top candidates            |
-| DELETE | `/api/user/reset-job`      | Reset user's recruitment data |
+| DELETE | `/api/user/reset-job`      | Delete a private configuration and its imports |
 
 ## Job Configuration
 
@@ -415,75 +429,8 @@ Authorization: Bearer <token>
 | GET    | `/api/candidates/`            | Get candidates          |
 | GET    | `/api/candidates/:id`         | Get candidate           |
 | POST   | `/api/candidates/:id/predict` | Score candidate         |
-| POST   | `/api/candidates/:id/rate`    | Submit HR rating        |
 | PATCH  | `/api/candidates/:id/status`  | Update pipeline stage   |
 | DELETE | `/api/candidates/:id`         | Delete candidate        |
-
----
-
-# Installation
-
-## Prerequisites
-
-Make sure you have:
-
-* Node.js 18+
-* MongoDB or MongoDB Atlas
-* Google Gemini API key
-
----
-
-## Clone Repository
-
-```bash
-git clone <YOUR_GITHUB_REPOSITORY_URL>
-cd OnBoard
-```
-
----
-
-# Backend Setup
-
-```bash
-cd server
-npm install
-```
-
-Create a `.env` file:
-
-```env
-PORT=5000
-MONGO_URI=your_mongodb_connection_string
-JWT_SECRET=your_long_random_secret
-ENCRYPTION_KEY=your_32_character_encryption_key
-GEMINI_API_KEY=your_gemini_api_key
-```
-
-The `ENCRYPTION_KEY` must contain exactly 32 characters because it is used as the AES-256 encryption key.
-
-Start the backend from the `server` directory:
-
-```bash
-node app.js
-```
-
----
-
-# Frontend Setup
-
-Open another terminal:
-
-```bash
-cd client
-npm install
-npm run dev
-```
-
-Configure the frontend API base URL in:
-
-```text
-client/src/services/api.js
-```
 
 ---
 
@@ -509,19 +456,19 @@ The system extracts and structures the candidate's information using PDF parsing
 
 ### 3. Generate Candidate Embeddings
 
-Candidate skills are converted into semantic embeddings.
+When Gemini is configured, candidate skills are converted into semantic embeddings.
 
 ### 4. Match Against Job Requirements
 
-Job skills are also embedded and compared against candidate skills using cosine similarity.
+The app checks for exact skill matches and uses cosine similarity when both sets of embeddings are available.
 
 ### 5. Calculate Candidate Score
 
-Experience, skills, and education are combined according to the configured weights.
+The score combines experience, skills, education and any custom components according to their relative weights.
 
 ### 6. Generate Explanation
 
-The system identifies matched and missing skills and provides supporting resume evidence.
+Recruiters can review matched and missing skills, custom components and supporting resume evidence.
 
 ### 7. Review Candidates
 
@@ -529,14 +476,13 @@ Recruiters can:
 
 * View candidate scores
 * Review evidence
-* Rate candidates
 * Change pipeline stages
 * Compare candidates
 * View the leaderboard
 
 ### 8. Tune the Job Configuration
 
-HR ratings can be used to adjust skill weights over time.
+Recruiters set the weights directly.
 
 Previous configurations can be restored using rollback.
 
@@ -551,10 +497,9 @@ OnBoard implements:
 * Protected API routes
 * Authentication middleware
 * Backend validation
-* AES-256 encryption for Gemini API keys
 * Duplicate candidate detection
 
-Resume files are processed using Multer's in-memory storage and are not permanently written to the server filesystem.
+Multer buffers uploads in memory. MongoDB stores the original PDFs for private downloads. Access to a recruiter's submitted copy does not grant access to the applicant's resume library.
 
 ---
 
@@ -565,8 +510,9 @@ Resume files are processed using Multer's in-memory storage and are not permanen
 | `PORT`           | Backend server port       |
 | `MONGO_URI`      | MongoDB connection string |
 | `JWT_SECRET`     | JWT signing secret        |
-| `ENCRYPTION_KEY` | 32-character AES-256 key  |
-| `GEMINI_API_KEY` | Gemini API key            |
+| `GEMINI_API_KEY` | Optional server-wide Gemini API key |
+| `GEMINI_MODEL` | Optional parsing model, defaults to `gemini-3.5-flash-lite` |
+| `GEMINI_EMBEDDING_MODEL` | Optional embedding model, defaults to `gemini-embedding-2` |
 
 ---
 

@@ -1,9 +1,11 @@
 import React, { useState, useRef } from 'react';
 import { X, Upload, FileText, Loader2, CheckCircle, AlertCircle, RefreshCw, Trash2 } from 'lucide-react';
 import { candidateAPI } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import GlowCard from './ui/GlowCard';
 
-const ResumeUploader = ({ isOpen, onClose }) => {
+const ResumeUploader = ({ isOpen, onClose, jobId }) => {
+  const { user } = useAuth();
   const [dragActive, setDragActive] = useState(false);
   const [files, setFiles] = useState([]);
   const [uploading, setUploading] = useState(false);
@@ -66,17 +68,17 @@ const ResumeUploader = ({ isOpen, onClose }) => {
 
     setUploading(true);
 
-    await Promise.all(toUpload.map(async (item) => {
+    for (const item of toUpload) {
       setFiles(prev => prev.map(f => f.id === item.id ? { ...f, status: 'parsing', errorMsg: '' } : f));
       
       try {
-        await candidateAPI.uploadResume(item.rawFile);
+        await candidateAPI.uploadResume(item.rawFile, jobId);
         setFiles(prev => prev.map(f => f.id === item.id ? { ...f, status: 'success' } : f));
       } catch (err) {
         const errorMsg = err.response?.data?.message || err.response?.data?.error || 'Failed to parse resume';
         setFiles(prev => prev.map(f => f.id === item.id ? { ...f, status: 'error', errorMsg } : f));
       }
-    }));
+    }
 
     setUploading(false);
   };
@@ -98,8 +100,8 @@ const ResumeUploader = ({ isOpen, onClose }) => {
   const isRetry = files.some(f => f.status === 'error');
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 backdrop-blur-sm">
-      <GlowCard className="w-full max-w-xl mx-4 p-6 shadow-2xl z-50">
+    <div className="fixed inset-0 z-50 flex overflow-y-auto bg-black bg-opacity-50 backdrop-blur-sm p-4">
+      <GlowCard className="w-full max-w-xl m-auto p-6 shadow-2xl z-50">
         <div className="flex justify-between items-center mb-6">
           <h2 className="text-2xl font-bold text-slate-900">Upload Resumes</h2>
           <button
@@ -110,6 +112,11 @@ const ResumeUploader = ({ isOpen, onClose }) => {
             <X className="w-6 h-6" />
           </button>
         </div>
+
+        <p className="mb-4 text-sm text-slate-600">
+          {user.geminiEnabled ? 'Resumes will be sent to Google Gemini for parsing.' :
+            'Local mode reads text PDFs and matches exact skills. Review the extracted details.'}
+        </p>
 
         {/* Drop Zone */}
         <div className="relative group mb-6">
@@ -131,7 +138,7 @@ const ResumeUploader = ({ isOpen, onClose }) => {
             <p className="text-slate-600 text-sm">
               Drag and drop PDF resumes here, or <span className="text-primary-600 font-medium">browse files</span>
             </p>
-            <p className="text-xs text-slate-400 mt-1">Select one or multiple PDF files</p>
+            <p className="text-xs text-slate-400 mt-1">Select one or more PDFs up to 10 MB each</p>
             
             <input
               ref={fileInputRef}
@@ -179,7 +186,7 @@ const ResumeUploader = ({ isOpen, onClose }) => {
                         <AlertCircle className="w-3.5 h-3.5 text-red-600" />
                         <span>Failed</span>
                       </span>
-                      <p className="text-[10px] text-red-500 mt-1 max-w-[200px] text-right truncate" title={item.errorMsg}>
+                      <p className="text-[10px] text-red-500 mt-1 max-w-[200px] text-right" title={item.errorMsg}>
                         {item.errorMsg}
                       </p>
                     </div>

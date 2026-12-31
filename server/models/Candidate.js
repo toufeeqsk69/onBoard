@@ -4,9 +4,18 @@ const CandidateSchema = new mongoose.Schema({
     // Link to User Model
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
 
+    jobId: { type: mongoose.Schema.Types.ObjectId, ref: 'JobConfig', index: true },
+    // Only portal applications have an applicant. Manual imports use the same scoring pipeline.
+    applicantId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', index: true },
+    resumeId: mongoose.Schema.Types.ObjectId,
+    resumeName: String,
+    pdf: { type: Buffer, select: false },
+    statusUpdatedAt: Date,
+
     name: { type: String, required: true },
     email: { type: String, required: true },
     skills: [String],
+    parsingMode: { type: String, enum: ['local', 'gemini'] },
     skillEmbeddings: [{
         tag: String,
         embedding: [Number]
@@ -23,25 +32,20 @@ const CandidateSchema = new mongoose.Schema({
     // ATS Pipeline State
     pipelineStatus: {
         type: String,
-        enum: ['New', 'Screening', 'Interview', 'Offer', 'Rejected'],
+        enum: ['New', 'Screening', 'Shortlisted', 'Interview', 'Offer', 'Selected', 'Rejected'],
         default: 'New'
-    },
-
-    // Multi-Reviewer Ratings (prevents single-reviewer rating override)
-    hr_ratings: [{
-        userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-        reviewerName: { type: String },
-        rating: { type: Number, min: 1, max: 10 }
-    }],
-    
-    // Cached aggregate rating
-    hr_rating: { 
-        type: Number, 
-        default: null 
     },
 
     prediction: {
         success_score: Number,
+        components: [{
+            _id: false,
+            label: String,
+            score: Number,
+            weight: Number,
+            matched: [String],
+            missing: [String]
+        }],
         analysis: String,
         chart_url: String, // SVG-based base64 URI
         explainability: [{
@@ -62,13 +66,18 @@ const CandidateSchema = new mongoose.Schema({
     createdAt: { type: Date, default: Date.now }
 });
 
-// Update single hr_rating to reflect average of multi-reviewer ratings before saving
-CandidateSchema.pre('save', function (next) {
-    if (this.hr_ratings && this.hr_ratings.length > 0) {
-        const sum = this.hr_ratings.reduce((acc, curr) => acc + curr.rating, 0);
-        this.hr_rating = Math.round((sum / this.hr_ratings.length) * 10) / 10;
+CandidateSchema.index({ jobId: 1, applicantId: 1 }, {
+    unique: true, partialFilterExpression: { applicantId: { $type: 'objectId' } }
+});
+
+CandidateSchema.set('toJSON', {
+    transform(doc, obj) {
+        delete obj.skillEmbeddings;
+        delete obj.pdf;
+        // Old records may retain feedback fields in storage.
+        delete obj.hr_rating;
+        delete obj.hr_ratings;
     }
-    next();
 });
 
 module.exports = mongoose.model('Candidate', CandidateSchema);

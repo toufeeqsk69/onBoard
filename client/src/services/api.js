@@ -1,9 +1,8 @@
 import axios from 'axios';
 
 
-const API_BASE_URL = import.meta.env.VITE_API_URL 
-  ? `${import.meta.env.VITE_API_URL}/api` 
-  : 'http://localhost:5000/api';
+const origin = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+const API_BASE_URL = origin.endsWith('/api') ? origin : `${origin}/api`;
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -25,12 +24,17 @@ api.interceptors.request.use(
 );
 
 export const candidateAPI = {
+  updateStatus: async (id, status) => {
+    const response = await api.patch(`/candidates/${id}/status`, { status });
+    return response.data;
+  },
   // Upload and parse resume
-  uploadResume: async (file) => {
+  uploadResume: async (file, jobId) => {
     const formData = new FormData();
     formData.append('resume', file);
     
     const response = await api.post('/candidates/upload', formData, {
+      params: { jobId },
       headers: {
         'Content-Type': 'multipart/form-data',
       },
@@ -39,8 +43,8 @@ export const candidateAPI = {
   },
 
   // Get all candidates
-  getAllCandidates: async () => {
-    const response = await api.get('/candidates');
+  getAllCandidates: async (jobId) => {
+    const response = await api.get('/candidates', { params: { jobId } });
     return response.data;
   },
 
@@ -53,12 +57,6 @@ export const candidateAPI = {
   // Generate prediction for candidate
   generatePrediction: async (id) => {
     const response = await api.post(`/candidates/${id}/predict`);
-    return response.data;
-  },
-
-  // --- NEW: Rate Candidate (1-10) ---
-  rateCandidate: async (id, rating) => {
-    const response = await api.post(`/candidates/${id}/rate`, { rating });
     return response.data;
   },
 
@@ -85,20 +83,20 @@ export const candidateAPI = {
   },
 
   // Get Active Config (Weights & Filters)
-  getActiveJobConfig: async () => {
-    const response = await api.get('/job-config/active');
+  getActiveJobConfig: async (jobId) => {
+    const response = await api.get('/job-config/active', { params: { jobId } });
     return response.data;
   },
 
   // Update Config (Feature 3: Tweak Weights)
-  updateJobConfig: async (data) => {
-    const response = await api.put('/job-config/active', data);
+  updateJobConfig: async (data, jobId) => {
+    const response = await api.put('/job-config/active', data, { params: { jobId } });
     return response.data;
   },
 
   // Rollback Job Config
-  rollbackJobConfig: async () => {
-    const response = await api.post('/job-config/rollback');
+  rollbackJobConfig: async (jobId) => {
+    const response = await api.post('/job-config/rollback', {}, { params: { jobId } });
     return response.data;
   }
 };
@@ -109,20 +107,16 @@ export const userAPI = {
     const response = await api.post('/auth/login', { username, password });
     return response.data;
   },
-  register: async (username, password) => {
-    const response = await api.post('/auth/register', { username, password });
+  register: async (username, password, role) => {
+    const response = await api.post('/auth/register', { username, password, role });
     return response.data;
   },
-  saveApiKey: async (apiKey) => {
-    const response = await api.post('/user/setup-key', { apiKey });
+  resetJob: async (jobId) => {
+    const response = await api.delete('/user/reset-job', { params: { jobId } });
     return response.data;
   },
-  resetJob: async () => {
-    const response = await api.delete('/user/reset-job');
-    return response.data;
-  },
-  getTopCandidates: async () => {
-    const response = await api.get('/user/top-candidates');
+  getTopCandidates: async (jobId) => {
+    const response = await api.get('/user/top-candidates', { params: { jobId } });
     return response.data;
   },
   me: async () => {
@@ -130,5 +124,20 @@ export const userAPI = {
     return response.data;
   }
 };
+
+export const stages = ['New', 'Screening', 'Shortlisted', 'Interview', 'Offer', 'Selected', 'Rejected'];
+
+export async function downloadPdf(kind, id, label) {
+  try {
+    const { data } = await api.get(`/portal/${kind}/${id}/pdf`, { responseType: 'blob' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(data);
+    link.download = label.replace(/\.pdf$/i, '') + '.pdf';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  } catch {
+    alert('Could not download this PDF.');
+  }
+}
 
 export default api;

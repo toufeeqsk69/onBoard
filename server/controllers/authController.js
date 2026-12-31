@@ -2,6 +2,17 @@ const User = require('../models/User');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 
+const { isGeminiEnabled } = require('../services/geminiService');
+
+function publicUser(user) {
+    return {
+        id: user.id,
+        username: user.username,
+        role: user.role,
+        geminiEnabled: isGeminiEnabled()
+    };
+}
+
 // Generate JWT Helper
 const generateToken = (user) => {
     return jwt.sign(
@@ -14,10 +25,13 @@ const generateToken = (user) => {
 // 1. Register User
 exports.register = async (req, res) => {
     try {
-        const { username, password } = req.body;
+        const { username, password, role = 'recruiter' } = req.body;
+        if (!['recruiter', 'seeker'].includes(role)) {
+            return res.status(400).json({ message: 'Choose a valid account type.' });
+        }
 
         // Check if user exists
-        let user = await User.findOne({ username });
+        let user = await User.exists({ username });
         if (user) {
             return res.status(400).json({ message: 'User already exists' });
         }
@@ -28,7 +42,7 @@ exports.register = async (req, res) => {
 
         // Create User
         user = new User({
-            username,
+            username, role,
             password: hashedPassword
         });
 
@@ -38,16 +52,10 @@ exports.register = async (req, res) => {
         const token = generateToken(user);
         
         // Return user data (excluding password)
-        res.status(201).json({ 
-            token, 
-            user: { 
-                id: user.id, 
-                username: user.username, 
-                hasApiKey: false 
-            } 
-        });
+        res.status(201).json({ token, user: publicUser(user) });
 
     } catch (error) {
+        if (error.code === 11000) return res.status(409).json({ message: 'User already exists' });
         console.error("Register Error:", error);
         res.status(500).json({ message: 'Server error' });
     }
@@ -59,7 +67,7 @@ exports.login = async (req, res) => {
         const { username, password } = req.body;
 
         // Check User
-        const user = await User.findOne({ username });
+        const user = await User.findOne({ username }).select('username password role');
         if (!user) {
             return res.status(400).json({ message: 'Invalid credentials' });
         }
@@ -73,17 +81,7 @@ exports.login = async (req, res) => {
         // Return Token
         const token = generateToken(user);
         
-        // Check if they have an API key saved
-        const hasApiKey = !!(user.geminiApiKey && user.geminiApiKey.content);
-
-        res.json({ 
-            token, 
-            user: { 
-                id: user.id, 
-                username: user.username,
-                hasApiKey 
-            } 
-        });
+        res.json({ token, user: publicUser(user) });
 
     } catch (error) {
         console.error("Login Error:", error);
@@ -94,14 +92,9 @@ exports.login = async (req, res) => {
 // 3. Get Current User (Load User on Refresh)
 exports.getMe = async (req, res) => {
     try {
-        const user = await User.findById(req.user.id).select('-password');
-        const hasApiKey = !!(user.geminiApiKey && user.geminiApiKey.content);
-        
-        res.json({ 
-            id: user.id, 
-            username: user.username,
-            hasApiKey 
-        });
+        const user = await User.findById(req.user.id).select('username role');
+        if (!user) return res.status(401).json({ message: 'Account no longer exists' });
+        res.json(publicUser(user));
     } catch (error) {
         res.status(500).json({ message: 'Server error' });
     }

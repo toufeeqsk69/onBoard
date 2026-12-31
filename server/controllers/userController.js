@@ -1,35 +1,22 @@
-const User      = require('../models/User');
 const Candidate = require('../models/Candidate');
 const JobConfig = require('../models/JobConfig');
-const { encrypt } = require('../utils/encryption');
-
-exports.saveApiKey = async (req, res) => {
-    try {
-        const { apiKey } = req.body;
-        const userId = req.user.id;
-
-        if (!apiKey) return res.status(400).json({ error: 'API Key is required' });
-
-        const encryptedData = encrypt(apiKey);
-
-        await User.findByIdAndUpdate(userId, { geminiApiKey: encryptedData });
-
-        res.json({ message: 'API Key saved successfully' });
-    } catch (error) {
-        res.status(500).json({ error: error.message });
-    }
-};
+const { selectedJob } = require('../services/jobs');
 
 exports.resetJob = async (req, res) => {
     try {
         const userId = req.user.id;
 
-        await Candidate.deleteMany({ user: userId });
-        await JobConfig.deleteMany({ user: userId });
-
-        res.json({ message: 'Job reset successfully. All candidates deleted.' });
+        const job = await selectedJob(req);
+        if (job && (job.visibility !== 'private' || await Candidate.exists({ jobId: job._id, applicantId: { $ne: null } }))) {
+            return res.status(409).json({ error: 'Published jobs retain their application history. Close the job instead.' });
+        }
+        await Candidate.deleteMany({ user: userId, jobId: job?._id || null, applicantId: null });
+        if (job) {
+            await JobConfig.deleteOne({ userId, _id: job._id, visibility: { $in: [null, 'private'] } });
+        }
+        res.json({ message: 'Private job reset.' });
     } catch (error) {
-        res.status(500).json({ error: error.message });
+        res.status(error.status || 500).json({ error: error.message });
     }
 };
 
@@ -37,9 +24,14 @@ exports.getTopCandidates = async (req, res) => {
     try {
         const userId = req.user.id;
 
+        const job = await selectedJob(req);
         const candidates = await Candidate.find({
+            jobId: job?._id || null,
             user: userId,
-            'prediction.success_score': { $exists: true }
+            'prediction.success_score': { $type: 'number' },
+            'prediction.analysis': { $ne: 'Not yet analyzed.' },
+            'prediction.disqualified': { $ne: true },
+            'prediction.duplicateFound': { $ne: true }
         })
         .sort({ 'prediction.success_score': -1 })
         .limit(10)
@@ -47,6 +39,6 @@ exports.getTopCandidates = async (req, res) => {
 
         res.json(candidates);
     } catch (error) {
-        res.status(500).json({ error: error.message });
+        res.status(error.status || 500).json({ error: error.message });
     }
 };

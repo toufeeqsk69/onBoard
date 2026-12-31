@@ -1,15 +1,19 @@
 import React, { useState, useEffect } from 'react';
-import { Upload, Sliders, AlertCircle, FileText, Briefcase, Loader2, CheckCircle2, Plus, X, RotateCcw } from 'lucide-react';
+import { Upload, AlertCircle, FileText, Briefcase, Loader2, CheckCircle2, Plus, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { candidateAPI } from '../services/api';
+import { useAuth } from '../context/AuthContext';
+import { JobFields } from '../components/Portal';
+import ScoringWeights, { scoringError, scoringPayload } from '../components/ScoringWeights';
 import GlowCard from '../components/ui/GlowCard';
 
 const JobSetup = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState('');
-  const [activeConfig, setActiveConfig] = useState(null);
+
   
   // Custom skills builder state
   const [newSkillTag, setNewSkillTag] = useState('');
@@ -24,24 +28,13 @@ const JobSetup = () => {
     experienceWeight: 40,
     skillsWeight: 40,
     educationWeight: 20,
+    customComponents: [],
     manualSkills: [], // items are { tag, category, importance, source }
   });
 
   const [benchmarkFiles, setBenchmarkFiles] = useState([]);
 
-  useEffect(() => {
-    const loadActiveConfig = async () => {
-      try {
-        const config = await candidateAPI.getActiveJobConfig();
-        if (config) {
-          setActiveConfig(config);
-        }
-      } catch (err) {
-        console.error("Failed to load active job config:", err);
-      }
-    };
-    loadActiveConfig();
-  }, []);
+  useEffect(() => { window.scrollTo(0, 0); }, [step]);
 
   const handleFileChange = (e) => {
     const files = Array.from(e.target.files);
@@ -80,12 +73,12 @@ const JobSetup = () => {
 
         return {
           ...prev,
-          minExperience: data.avgYearsExperience || prev.minExperience,
+          minExperience: data.avgYearsExperience ?? prev.minExperience,
           targetDegree: data.educationDegreeTarget || prev.targetDegree,
           targetField: data.educationFieldTarget || prev.targetField,
           manualSkills: [...prev.manualSkills, ...benchmarkSkills],
           goldStandardBenchmark: {
-            avgYearsExperience: data.avgYearsExperience || 5,
+            avgYearsExperience: data.avgYearsExperience ?? 5,
             topSkills: (data.skills || []).map(s => s.tag),
             educationDegreeTarget: data.educationDegreeTarget || 'Bachelors',
             educationFieldTarget: data.educationFieldTarget || ''
@@ -95,34 +88,25 @@ const JobSetup = () => {
       setStep(3);
     } catch (err) {
       console.error("Benchmark analysis failed.", err);
-      alert("Gold Standard resumes could not be processed automatically. Proceeding with manual criteria setup.");
-      setStep(3);
+      alert(err.response?.data?.error || 'Could not process the benchmark resumes. Retry or skip this step.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleAddSkill = () => {
-    if (!newSkillTag.trim()) return;
-    const tag = newSkillTag.toLowerCase().trim();
-    
-    if (formData.manualSkills.some(s => s.tag.toLowerCase().trim() === tag)) {
-      alert("This skill tag already exists in the criteria list.");
-      return;
+  const withPendingSkills = () => {
+    const skills = [...formData.manualSkills];
+    const names = new Set(skills.map(s => s.tag.toLowerCase()));
+    for (const tag of newSkillTag.split(',').map(value => value.trim()).filter(Boolean)) {
+      if (names.has(tag.toLowerCase())) continue;
+      names.add(tag.toLowerCase());
+      skills.push({ tag, category: newSkillCategory, importance: newSkillImportance, source: 'manual' });
     }
+    return skills;
+  };
 
-    setFormData(prev => ({
-      ...prev,
-      manualSkills: [
-        ...prev.manualSkills,
-        {
-          tag: newSkillTag.trim(),
-          category: newSkillCategory,
-          importance: newSkillImportance,
-          source: 'manual'
-        }
-      ]
-    }));
+  const handleAddSkill = () => {
+    setFormData({ ...formData, manualSkills: withPendingSkills() });
     setNewSkillTag('');
   };
 
@@ -133,33 +117,22 @@ const JobSetup = () => {
     }));
   };
 
-  const handleRollback = async () => {
-    if (!window.confirm("Are you sure you want to rollback to the previous weight configurations?")) return;
-    setLoading(true);
-    setLoadingMessage("Rolling back configuration...");
-    try {
-      await candidateAPI.rollbackJobConfig();
-      alert("Successfully rolled back to the previous configuration version.");
-      window.location.reload();
-    } catch (err) {
-      alert("Rollback failed: " + (err.response?.data?.error || err.message));
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleSubmit = async () => {
-    if (!formData.jobTitle) {
+    if (loading) return;
+    const issue = scoringError(formData);
+    if (issue) return alert(issue);
+    if (!formData.jobTitle.trim()) {
         alert("Please enter a Job Title.");
         setStep(1);
         return;
     }
 
     setLoading(true);
-    setLoadingMessage("Saving job configuration & starting pipeline...");
+    setLoadingMessage("Publishing your job…");
 
     try {
-        await candidateAPI.createJobConfig(formData);
+        const skills = withPendingSkills();
+        await candidateAPI.createJobConfig({ ...scoringPayload(formData), manualSkills: skills, publish: true });
         navigate('/'); 
 
     } catch (err) {
@@ -174,7 +147,7 @@ const JobSetup = () => {
       
       {/* Loading Overlay */}
       {loading && (
-        <div className="absolute inset-0 z-50 bg-white/80 backdrop-blur-sm rounded-xl flex flex-col items-center justify-center h-full min-h-[500px]">
+        <div className="fixed inset-0 z-50 bg-white/80 backdrop-blur-sm rounded-xl flex flex-col items-center justify-center h-full min-h-[500px]">
              <div className="bg-white p-8 rounded-2xl shadow-xl border border-primary-100 flex flex-col items-center text-center max-w-sm">
                 <div className="w-16 h-16 bg-primary-50 rounded-full flex items-center justify-center mb-4">
                     <Loader2 className="w-8 h-8 text-primary-600 animate-spin" />
@@ -189,71 +162,47 @@ const JobSetup = () => {
         <div>
           <h1 className="text-3xl font-bold text-slate-900 flex items-center gap-2">
               <Briefcase className="w-8 h-8 text-primary-600" />
-              Job Configuration & Training
+              Post a job
           </h1>
           <p className="text-slate-600 mt-2">
-              Configure criteria tags, select target degree filters, and upload performer resumes to seed scoring weights.
+              Describe the role and set the criteria for matching resumes.
           </p>
         </div>
-        {activeConfig && activeConfig.versionHistory && activeConfig.versionHistory.length > 0 && (
-          <button 
-            onClick={handleRollback}
-            className="flex items-center gap-2 px-4 py-2 border border-slate-200 text-slate-700 bg-white rounded-lg hover:bg-slate-50 transition-colors shadow-sm text-sm font-medium"
-          >
-            <RotateCcw className="w-4 h-4" />
-            Rollback Configuration
-          </button>
-        )}
+
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
         {/* Navigation Sidebar */}
-        <div className="space-y-4">
+        <div className="hidden md:block space-y-4">
             <StepIndicator number={1} title="Job Details" current={step} />
-            <StepIndicator number={2} title="Gold Standard" current={step} />
+            <StepIndicator number={2} title="Benchmarks (optional)" current={step} />
             <StepIndicator number={3} title="Criteria Builder" current={step} />
         </div>
 
         {/* Main Form Content */}
-        <div className="md:col-span-2">
+        <div className="md:col-span-2 min-w-0">
             <GlowCard className="p-6 min-h-[500px]">
                 
                 {/* STEP 1: Job Details */}
                 {step === 1 && (
-                    <div className="space-y-6">
-                        <div className="border-b border-slate-100 pb-4">
-                            <h2 className="text-xl font-bold text-slate-900">Job Basic Information</h2>
-                            <p className="text-sm text-slate-500">Define the role you are hiring for.</p>
-                        </div>
-                        
-                        <div>
-                            <label className="block text-sm font-medium text-slate-700 mb-1">Job Title</label>
-                            <input 
-                                type="text" 
-                                className="w-full p-3 border rounded-lg focus:ring-2 focus:ring-primary-500 outline-none bg-slate-50 focus:bg-white transition-colors"
-                                placeholder="e.g. Senior Backend Engineer"
-                                value={formData.jobTitle}
-                                onChange={(e) => setFormData({...formData, jobTitle: e.target.value})}
-                                autoFocus
-                            />
-                        </div>
-
-                        <div className="pt-4">
-                            <button 
-                                onClick={() => formData.jobTitle ? setStep(2) : alert("Please enter a job title")} 
-                                className="btn-primary w-full flex justify-center items-center gap-2"
-                            >
-                                Next: Benchmark Data
-                            </button>
-                        </div>
-                    </div>
+                    <form className="space-y-6" onSubmit={e => {
+                      e.preventDefault();
+                      if (['jobTitle', 'company', 'location', 'salary', 'description'].some(key => !formData[key]?.trim())) {
+                        alert('Complete the posting details.'); return;
+                      }
+                      setStep(2);
+                    }}>
+                      <h2 className="font-bold text-xl">Job details</h2>
+                      <JobFields value={formData} change={setFormData} />
+                      <button type="submit" className="btn-primary w-full">Continue to benchmarks</button>
+                    </form>
                 )}
 
-                {/* STEP 2: Gold Standard Benchmark */}
+                {/* STEP 2: Benchmark Benchmark */}
                 {step === 2 && (
                     <div className="space-y-6">
                         <div className="border-b border-slate-100 pb-4">
-                            <h2 className="text-xl font-bold text-slate-900">Gold Standard Benchmarking</h2>
+                            <h2 className="text-xl font-bold text-slate-900">Benchmark resumes</h2>
                             <p className="text-sm text-slate-500">Upload resumes of your top performers to seed criteria and extract profiles.</p>
                         </div>
 
@@ -270,7 +219,7 @@ const JobSetup = () => {
                             <div className="relative bg-white border-2 border-dashed border-slate-300 rounded-xl p-8 text-center hover:bg-slate-50 transition-colors">
                                 <Upload className="w-12 h-12 text-primary-500 mx-auto mb-3" />
                                 <p className="font-medium text-slate-900">Click to upload Benchmark Resumes</p>
-                                <p className="text-sm text-slate-500 mb-2">PDF files only (Max 12)</p>
+                                <p className="text-sm text-slate-500 mb-2">Up to 12 PDFs, 10 MB each. {user.geminiEnabled ? 'Sent to Google Gemini for parsing.' : 'Local text extraction. Check the suggested criteria before saving.'}</p>
                                 <input 
                                     type="file" 
                                     multiple 
@@ -329,15 +278,15 @@ const JobSetup = () => {
                                     type="number" 
                                     min="0"
                                     className="w-full p-2 border rounded-md focus:ring-2 focus:ring-primary-500 outline-none text-sm bg-white"
-                                    value={formData.minExperience}
-                                    onChange={(e) => setFormData({...formData, minExperience: parseInt(e.target.value) || 0})}
+                                    aria-label="Minimum experience" value={formData.minExperience}
+                                    onChange={(e) => setFormData({...formData, minExperience: Math.max(0, parseInt(e.target.value) || 0)})}
                                 />
                               </div>
                               <div>
                                 <label className="block text-xs font-medium text-slate-600 mb-1">Target Degree Level</label>
                                 <select 
                                     className="w-full p-2 border rounded-md focus:ring-2 focus:ring-primary-500 outline-none text-sm bg-white"
-                                    value={formData.targetDegree}
+                                    aria-label="Target degree" value={formData.targetDegree}
                                     onChange={(e) => setFormData({...formData, targetDegree: e.target.value})}
                                 >
                                     <option value="None">None (No degree required)</option>
@@ -361,49 +310,27 @@ const JobSetup = () => {
                             </div>
                         </div>
 
-                        {/* Coarse weights sliders */}
-                        <div className="space-y-4">
-                            <h3 className="font-semibold text-slate-900 flex items-center gap-2 text-sm uppercase tracking-wide">
-                                <Sliders className="w-4 h-4 text-slate-500" /> Core Ranking Weights
-                            </h3>
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                                <WeightSlider 
-                                    label="Experience Weight" 
-                                    value={formData.experienceWeight} 
-                                    onChange={(val) => setFormData({...formData, experienceWeight: val})} 
-                                />
-                                <WeightSlider 
-                                    label="Skills Match Weight" 
-                                    value={formData.skillsWeight} 
-                                    onChange={(val) => setFormData({...formData, skillsWeight: val})} 
-                                />
-                                <WeightSlider 
-                                    label="Education Weight" 
-                                    value={formData.educationWeight} 
-                                    onChange={(val) => setFormData({...formData, educationWeight: val})} 
-                                />
-                            </div>
-                        </div>
+                        <ScoringWeights value={formData} change={setFormData} />
 
                         {/* Detailed Tag Builder Section */}
                         <div className="space-y-4 border-t border-slate-100 pt-6">
                             <h3 className="font-semibold text-slate-900 text-sm uppercase tracking-wide">
-                                Candidate Skill & Trait Tags
+                                Skills
                             </h3>
                             
                             {/* Skills Builder Add Box */}
-                            <div className="flex flex-col sm:flex-row gap-2 bg-slate-50 p-3 rounded-lg border border-slate-100">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-slate-50 p-3 rounded-lg border border-slate-100">
                                 <input 
                                     type="text"
-                                    placeholder="Add skill tag, e.g. docker, communication..."
-                                    className="flex-1 p-2 border rounded-md text-sm outline-none bg-white focus:ring-2 focus:ring-primary-500"
+                                    aria-label="Skills" placeholder="Separate skills with commas, e.g. React, SQL"
+                                    className="sm:col-span-3 min-w-0 p-2 border rounded-md text-sm outline-none bg-white focus:ring-2 focus:ring-primary-500"
                                     value={newSkillTag}
                                     onChange={(e) => setNewSkillTag(e.target.value)}
                                     onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault() || handleAddSkill())}
                                 />
                                 <select 
                                     className="p-2 border rounded-md text-sm bg-white outline-none focus:ring-2 focus:ring-primary-500"
-                                    value={newSkillCategory}
+                                    aria-label="Skill category" value={newSkillCategory}
                                     onChange={(e) => setNewSkillCategory(e.target.value)}
                                 >
                                     <option value="Language">Language</option>
@@ -414,7 +341,7 @@ const JobSetup = () => {
                                 </select>
                                 <select 
                                     className="p-2 border rounded-md text-sm bg-white outline-none focus:ring-2 focus:ring-primary-500"
-                                    value={newSkillImportance}
+                                    aria-label="Skill importance" value={newSkillImportance}
                                     onChange={(e) => setNewSkillImportance(e.target.value)}
                                 >
                                     <option value="Must-have">Must-have</option>
@@ -451,7 +378,7 @@ const JobSetup = () => {
                                                 <span>{skill.tag}</span>
                                                 <span className="opacity-50 text-[10px]">({skill.category})</span>
                                                 <span className="text-[10px] bg-white px-1.5 py-0.5 rounded border border-inherit">
-                                                    {skill.source === 'benchmark' ? 'AI' : 'HR'}
+                                                    {skill.source === 'benchmark' ? 'Benchmark' : 'HR'}
                                                 </span>
                                                 <button 
                                                     type="button" 
@@ -467,6 +394,7 @@ const JobSetup = () => {
                             </div>
                         </div>
 
+                        <p className="quiet">Publishing makes this posting visible to all signed-in job seekers. Benchmark resumes remain private.</p>
                         <div className="flex gap-3 pt-6 border-t border-slate-100">
                             <button onClick={() => setStep(2)} className="btn-secondary flex-1" disabled={loading}>Back</button>
                             <button 
@@ -480,7 +408,7 @@ const JobSetup = () => {
                                         <span>Saving...</span>
                                     </>
                                 ) : (
-                                    'Save & Launch Job'
+                                    'Publish job'
                                 )}
                             </button>
                         </div>
@@ -500,22 +428,6 @@ const StepIndicator = ({ number, title, current }) => (
             {number}
         </div>
         <span className={`font-medium ${current === number ? 'text-primary-900' : 'text-slate-500'}`}>{title}</span>
-    </div>
-);
-
-const WeightSlider = ({ label, value, onChange }) => (
-    <div>
-        <div className="flex justify-between mb-2">
-            <span className="text-xs font-semibold text-slate-600">{label}</span>
-            <span className="text-xs text-primary-600 font-bold bg-primary-50 px-2 py-0.5 rounded">{value}%</span>
-        </div>
-        <input 
-            type="range" 
-            min="0" max="100" 
-            value={value} 
-            onChange={(e) => onChange(parseInt(e.target.value))}
-            className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-primary-600 hover:accent-primary-700 transition-colors"
-        />
     </div>
 );
 

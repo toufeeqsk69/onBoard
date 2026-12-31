@@ -1,10 +1,8 @@
 const { GoogleGenerativeAI } = require("@google/generative-ai");
 
-if (!process.env.GEMINI_API_KEY) {
-    console.error("GEMINI_API_KEY is not set in the environment.");
+function isGeminiEnabled() {
+    return Boolean(process.env.GEMINI_API_KEY?.trim());
 }
-
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
 const getPrompt = () => `
 You are an expert ATS resume parser. Extract the following information from the resume and return it as strictly valid JSON.
@@ -26,81 +24,54 @@ Fields to extract:
 9. "is_keyword_stuffed": Set to true if the resume contains a long list/wall of 40+ disconnected skills without supporting text or career details.
 `;
 
-const parseResumeWithGemini = async (resumeTextOrBuffer, isBuffer = false) => {
-    const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
-    const prompt = getPrompt();
+async function parseResumeWithGemini(input) {
+    const model = new GoogleGenerativeAI(process.env.GEMINI_API_KEY.trim()).getGenerativeModel({
+        model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
+        generationConfig: { responseMimeType: 'application/json' }
+    }, { signal: AbortSignal.timeout(60000) });
+
+    const resume = Buffer.isBuffer(input)
+        ? { inlineData: { data: input.toString('base64'), mimeType: 'application/pdf' } }
+        : { text: input.slice(0, 15000) };
 
     try {
-        let result;
-        if (isBuffer) {
-            result = await model.generateContent([
-                {
-                    inlineData: {
-                        data: resumeTextOrBuffer.toString('base64'),
-                        mimeType: 'application/pdf'
-                    }
-                },
-                prompt
-            ]);
-        } else {
-            result = await model.generateContent(
-                prompt + `\n\nResume Text:\n${resumeTextOrBuffer.substring(0, 15000)}`
-            );
-        }
-
-        const response = await result.response;
-        const text = response.text();
-
-        let cleanText = text.replace(/```json/g, '').replace(/```/g, '');
-
-        const firstBrace = cleanText.indexOf('{');
-        const lastBrace  = cleanText.lastIndexOf('}');
-
-        if (firstBrace !== -1 && lastBrace !== -1) {
-            cleanText = cleanText.substring(firstBrace, lastBrace + 1);
-        } else {
-            throw new Error("No JSON object found in Gemini response");
-        }
-
-        const parsed = JSON.parse(cleanText);
-
-        if (parsed.skills && Array.isArray(parsed.skills)) {
-            parsed.skills.forEach(s => {
-                if (s.tag) s.tag = s.tag.toLowerCase().trim();
-            });
-        }
-        if (parsed.skills_evidence && Array.isArray(parsed.skills_evidence)) {
-            parsed.skills_evidence.forEach(se => {
-                if (se.tag) se.tag = se.tag.toLowerCase().trim();
-            });
-        }
-
+        const { response } = await model.generateContent([
+            getPrompt() + (Buffer.isBuffer(input)
+                ? '\n10. "transcript": Transcribe the visible resume text verbatim, including certification names. Do not infer extra text.'
+                : ''),
+            resume
+        ]);
+        const parsed = JSON.parse(response.text());
+        if (!parsed || !Array.isArray(parsed.skills)) throw new Error('Invalid resume');
         return parsed;
-
-    } catch (error) {
-        console.error("Resume parsing failed:", error);
-        throw new Error("Failed to parse resume with AI: " + error.message);
+    } catch (err) {
+        const message = err.status === 429 ? 'Gemini quota exceeded. Please try again later.'
+            : 'Gemini could not parse the resume. Try a different PDF or contact the site administrator.';
+        throw Object.assign(new Error(message), { status: 502 });
     }
-};
+}
 
-const getSkillsWithEmbeddings = async (skills) => {
-    if (!process.env.GEMINI_API_KEY) {
-        console.warn("Skipping embeddings generation: GEMINI_API_KEY is not set.");
-        return [];
-    }
-    const model = genAI.getGenerativeModel({ model: "text-embedding-04" });
-    const promises = (skills || []).map(async (skill) => {
-        try {
-            const trimmed = skill.toLowerCase().trim();
-            const result = await model.embedContent(trimmed);
-            return { tag: trimmed, embedding: result.embedding.values };
-        } catch (err) {
-            console.error(`Failed embedding for skill "${skill}":`, err.message);
-            return { tag: skill, embedding: null };
+async function getSkillsWithEmbeddings(tags) {
+    if (!isGeminiEnabled() || !tags.length) return [];
+    const model = new GoogleGenerativeAI(process.env.GEMINI_API_KEY.trim()).getGenerativeModel({
+        model: process.env.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-2'
+    }, { signal: AbortSignal.timeout(20000) });
+    const results = [];
+    try {
+        for (let i = 0; i < tags.length; i += 100) {
+            const batch = tags.slice(i, i + 100);
+            const { embeddings } = await model.batchEmbedContents({
+                requests: batch.map(tag => ({
+                    content: { parts: [{ text: tag }] },
+                    outputDimensionality: 768
+                }))
+            });
+            embeddings.forEach(({ values }, index) => results.push({ tag: batch[index], embedding: values }));
         }
-    });
-    const results = await Promise.all(promises);
-    return results.filter(item => item.embedding !== null);
-};
+    } catch (err) {
+        console.warn('Embeddings unavailable. Using exact matches for remaining skills.', err.status);
+    }
+    return results;
+}
 
-module.exports = { parseResumeWithGemini, getSkillsWithEmbeddings };
+module.exports = { isGeminiEnabled, parseResumeWithGemini, getSkillsWithEmbeddings };

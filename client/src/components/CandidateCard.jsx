@@ -3,17 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import { Briefcase, GraduationCap, ChevronRight, AlertTriangle, Layers } from 'lucide-react';
 import GlowCard from './ui/GlowCard'; 
 
-const CandidateCard = ({ candidate, blindMode = false }) => {
+const CandidateCard = ({ candidate }) => {
   const navigate = useNavigate();
 
-  const getAnonName = (id) => {
-    if (!id) return 'Candidate #XXXXX';
-    return `Candidate #${id.slice(-5).toUpperCase()}`;
-  };
-
-  const name = blindMode ? getAnonName(candidate._id) : (candidate.name || 'Unknown Candidate');
-  const email = blindMode ? '[Email Hidden]' : candidate.email;
-  const summary = blindMode ? 'Summary hidden in blind review mode.' : candidate.summary;
+  const { name, email, summary } = candidate;
   const expYears = candidate.years_experience !== undefined ? candidate.years_experience : (candidate.experience_years || 0);
 
   return (
@@ -32,7 +25,7 @@ const CandidateCard = ({ candidate, blindMode = false }) => {
                 </span>
               )}
             </h3>
-            <p className="text-sm text-slate-500 font-mono">{email}</p>
+            <p className="text-sm text-slate-500 font-mono break-all">{email}</p>
           </div>
           <ChevronRight className="w-5 h-5 text-slate-400" />
         </div>
@@ -64,13 +57,14 @@ const CandidateCard = ({ candidate, blindMode = false }) => {
             <Layers className="w-3.5 h-3.5 text-primary-500" />
             <span>{candidate.pipelineStatus || 'New'}</span>
           </div>
-          {candidate.prediction?.success_score > 0 && (
+          {typeof candidate.prediction?.success_score === 'number' && candidate.prediction.analysis !== 'Not yet analyzed.' && (
             <div className="flex items-center bg-primary-50 px-2.5 py-1 rounded border border-primary-200 font-bold text-primary-700">
               Score: {candidate.prediction.success_score}%
             </div>
           )}
         </div>
 
+        {candidate.applicantId && <p className="mb-3 text-xs font-semibold text-primary-700">Applied through OnBoard</p>}
         {summary && (
           <p className="text-sm text-slate-600 line-clamp-2 italic mb-4 leading-relaxed">
             "{summary}"

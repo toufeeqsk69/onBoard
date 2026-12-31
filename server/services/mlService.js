@@ -13,7 +13,7 @@ const cosineSimilarity = (vecA, vecB) => {
 };
 
 const calculateComponentScores = (candidate, jobConfig) => {
-    const targetExp = parseFloat(jobConfig.goldStandardBenchmark?.avgYearsExperience || 5);
+    const targetExp = parseFloat(jobConfig.goldStandardBenchmark?.avgYearsExperience ?? 5);
     const candExp = candidate.years_experience || 0;
 
     let scoreExp = 0;
@@ -130,8 +130,8 @@ const calculateComponentScores = (candidate, jobConfig) => {
     }
 
     const degreeLevels = { 'None': 0, 'Associate': 1, 'Bachelors': 2, 'Masters': 3, 'PhD': 4 };
-    const candDegreeLevel = degreeLevels[candidate.education_degree] || 2;
-    const targetDegreeLevel = degreeLevels[jobConfig.targetDegree] || 2;
+    const candDegreeLevel = degreeLevels[candidate.education_degree] ?? 0;
+    const targetDegreeLevel = degreeLevels[jobConfig.targetDegree] ?? 2;
 
     let degreeScore = 10;
     if (candDegreeLevel >= targetDegreeLevel) {
@@ -146,7 +146,7 @@ const calculateComponentScores = (candidate, jobConfig) => {
     if (jobConfig.targetField && jobConfig.targetField.trim() !== '') {
         const target = jobConfig.targetField.toLowerCase().trim();
         const candField = (candidate.education_field || '').toLowerCase().trim();
-        if (candField.includes(target) || target.includes(candField)) {
+        if (candField && (candField.includes(target) || target.includes(candField))) {
             fieldScore = 100;
         } else {
             fieldScore = 30;
@@ -158,15 +158,9 @@ const calculateComponentScores = (candidate, jobConfig) => {
     return { scoreExp, scoreSkill, scoreEdu, explainability, skillEvidence, fieldScore, missingMustHaves };
 };
 
-const generateRadarChartSvg = (candidate, jobConfig, scoreSkill, scoreEdu, fieldScore) => {
-    const targetExp = parseFloat(jobConfig.goldStandardBenchmark?.avgYearsExperience || 5);
-    const cExp = targetExp > 0 ? Math.min((candidate.years_experience || 0) / targetExp, 1.5) * 6.6 : 6.6;
-    const cSkill = (scoreSkill || 50) / 10.0;
-    const cEdu = (scoreEdu || 50) / 10.0;
-    const cField = (fieldScore !== undefined ? fieldScore : 50) / 10.0;
-
-    const candValues = [cExp, cSkill, cEdu, cField];
-    const avgValues = [6.6, 8.0, 8.0, 10.0];
+const generateRadarChartSvg = (scoreExp, scoreSkill, scoreEdu, fieldScore) => {
+    const candValues = [scoreExp, scoreSkill, scoreEdu, fieldScore].map(value => value / 10);
+    const avgValues = [10, 10, 10, 10];
 
     const width = 300;
     const height = 300;
@@ -213,6 +207,23 @@ ${gridPolygons}
     return `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
 };
 
+// Match literal phrases in the resume itself, never in an AI-written summary.
+function customScores(resumeText, components) {
+    if (!components?.length) return [];
+    const normalize = value => value.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim();
+    const text = normalize(resumeText || '');
+    return components.map(({ label, terms, weight }) => {
+        const matched = [];
+        const missing = [];
+        for (const term of terms) {
+            const literal = normalize(term).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const pattern = new RegExp('(?:^|[^\\p{L}\\p{N}])' + literal + '(?![\\p{L}\\p{N}])', 'u');
+            (pattern.test(text) ? matched : missing).push(term);
+        }
+        return { label, weight, matched, missing, score: Math.round(100 * matched.length / terms.length) };
+    });
+}
+
 const getPrediction = async (candidateData, jobConfig) => {
     try {
         const defaultWeights = { experienceWeight: 40, skillsWeight: 40, educationWeight: 20 };
@@ -230,28 +241,26 @@ const getPrediction = async (candidateData, jobConfig) => {
 
         const { scoreExp, scoreSkill, scoreEdu, explainability, skillEvidence, fieldScore, missingMustHaves } = calculateComponentScores(candidateData, config);
 
-        let totalWeight = w_exp + w_skill + w_edu;
-        if (totalWeight === 0) totalWeight = 100;
+        const components = [
+            { label: 'Experience', score: scoreExp, weight: w_exp },
+            { label: 'Skills', score: scoreSkill, weight: w_skill },
+            { label: 'Education', score: scoreEdu, weight: w_edu },
+            ...customScores(candidateData.resume_text, config.customComponents)
+        ];
+        const totalWeight = components.reduce((total, item) => total + item.weight, 0);
+        const weighted = components.reduce((total, item) => total + item.weight * item.score, 0);
+        const finalScore = totalWeight ? weighted / totalWeight : 0;
 
-        const finalScore = (
-            (scoreExp   * w_exp) +
-            (scoreSkill * w_skill) +
-            (scoreEdu   * w_edu)
-        ) / totalWeight;
+        const chartB64 = generateRadarChartSvg(scoreExp, scoreSkill, scoreEdu, fieldScore);
 
-        const chartB64 = generateRadarChartSvg(candidateData, config, scoreSkill, scoreEdu, fieldScore);
-
-        const analysis = (
-            `Experience match: ${scoreExp.toFixed(0)}/100, ` +
-            `Skills tag alignment: ${scoreSkill.toFixed(0)}/100, ` +
-            `Education profile relevance: ${scoreEdu.toFixed(0)}/100.`
-        );
+        const analysis = components.map(c => c.label + ' ' + c.score + '/100').join(', ');
 
         const duplicateFound    = candidateData.prediction?.duplicateFound    || false;
         const authenticityFlag  = candidateData.prediction?.authenticityFlag  || candidateData.is_keyword_stuffed || false;
 
         return {
             success_score:    Math.round(finalScore * 10) / 10,
+            components,
             chart_base64:     chartB64,
             analysis:         analysis,
             explainability:   explainability,
@@ -269,48 +278,22 @@ const getPrediction = async (candidateData, jobConfig) => {
     }
 };
 
-const tuneWeights = async (ratedCandidate, currentConfig) => {
-    try {
-        if (!ratedCandidate.hr_rating) {
-            return null;
-        }
+async function scoreCandidate(candidate, config) {
+    const result = await getPrediction(candidate, config);
+    if (!result) throw new Error('Could not calculate the candidate score.');
+    // Preserve original evidence so it can be used again when requirements change.
+    const { success_score, analysis, chart_base64, explainability, disqualified, missingMustHaves } = result;
+    Object.assign(candidate.prediction, {
+        success_score, analysis, components: result.components, chart_url: chart_base64, explainability, disqualified, missingMustHaves
+    });
+}
 
-        const candidateSkills = (ratedCandidate.skills || []).map(s => s.toLowerCase().trim());
-        const skillsList = [...(currentConfig.skillsList || [])];
-        const scaledRating = ratedCandidate.hr_rating * 10;
-
-        let updated = false;
-
-        skillsList.forEach((skill, idx) => {
-            const normalizedTag = skill.tag.toLowerCase().trim();
-            if (candidateSkills.includes(normalizedTag)) {
-                const sampleSize = (skill.sampleSize || 0) + 1;
-                const alpha = 0.1 / Math.sqrt(sampleSize);
-
-                let newWeight = skill.weight + alpha * (scaledRating - skill.weight);
-
-                if (skill.importance === 'Must-have') {
-                    newWeight = Math.max(80, newWeight);
-                }
-
-                newWeight = Math.max(10, Math.min(100, newWeight));
-
-                skillsList[idx] = {
-                    ...(typeof skill.toObject === 'function' ? skill.toObject() : { ...skill }),
-                    weight:     Math.round(newWeight),
-                    sampleSize: sampleSize,
-                    source:     'learned'
-                };
-                updated = true;
-            }
-        });
-
-        return updated ? skillsList : null;
-
-    } catch (error) {
-        console.error('Weight calibration error:', error);
-        return null;
+async function refreshScores(config) {
+    const Candidate = require('../models/Candidate');
+    for await (const candidate of Candidate.find({ user: config.userId, jobId: config._id }).cursor()) {
+        await scoreCandidate(candidate, config);
+        await candidate.save();
     }
-};
+}
 
-module.exports = { getPrediction, tuneWeights };
+module.exports = { getPrediction, scoreCandidate, refreshScores };
